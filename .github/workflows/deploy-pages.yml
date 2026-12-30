@@ -30,8 +30,8 @@ jobs:
         run: |
           set -e
           if [ -f carmodel-web-patch/apply-color-patch.mjs.gz.b64 ]; then
-            node -e "const fs=require('fs'),zlib=require('zlib'); fs.writeFileSync('/tmp/apply-color-patch.mjs', zlib.gunzipSync(Buffer.from(fs.readFileSync('carmodel-web-patch/apply-color-patch.mjs.gz.b64','utf8').trim(),'base64')))"
-            node /tmp/apply-color-patch.mjs
+            node -e "const fs=require('fs'),zlib=require('zlib'); fs.writeFileSync('carmodel-web-patch/apply-color-patch.mjs', zlib.gunzipSync(Buffer.from(fs.readFileSync('carmodel-web-patch/apply-color-patch.mjs.gz.b64','utf8').trim(),'base64')))"
+            node carmodel-web-patch/apply-color-patch.mjs
             rm -rf carmodel-web-patch
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
