@@ -369,9 +369,23 @@ export class ModelPreview {
     if (!this.deviceMode) this.applyModelBrightness();
   }
 
+  setVehicleColors(colors) {
+    this.vehicleColors = colors || null;
+    if (this.deviceMode) return;
+    this.applyModelBrightness();
+  }
+
   applyModelBrightness() {
     if (!this.model) return;
     const brightness = this.modelBrightness;
+    const materialIndex = new Map();
+    for (const [mesh, meta] of this.selectionMeshes || []) {
+      const index = this.primitiveOf(meta)?.material;
+      if (!Number.isInteger(index)) continue;
+      const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of list) if (material) materialIndex.set(material, index);
+    }
+    const rules = this.vehicleColors || {};
     this.model.traverse((object) => {
       if (!object.isMesh || !object.material || isShadowObject(object)) return;
       const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -382,11 +396,32 @@ export class ModelPreview {
           material.userData.modelBrightnessBase = {
             color: material.color?.clone() || null,
             emissive: material.emissive?.clone() || null,
+            map: material.map || null,
+            metalness: material.metalness,
+            roughness: material.roughness,
           };
         }
         const base = material.userData.modelBrightnessBase;
-        if (base.color && material.color) material.color.copy(base.color).multiplyScalar(brightness);
-        if (base.emissive && material.emissive) material.emissive.copy(base.emissive).multiplyScalar(brightness);
+        const previousMap = material.map;
+        if (base.color && material.color) material.color.copy(base.color);
+        if (base.emissive && material.emissive) material.emissive.copy(base.emissive);
+        if ('map' in material) material.map = base.map;
+        if (base.metalness !== undefined && 'metalness' in material) material.metalness = base.metalness;
+        if (base.roughness !== undefined && 'roughness' in material) material.roughness = base.roughness;
+        const index = materialIndex.get(material);
+        if (Number.isInteger(index)) {
+          for (const role of ['paint', 'rim', 'caliper']) {
+            const rule = rules[role];
+            if (!rule?.color || !Array.isArray(rule.materials) || !rule.materials.includes(index)) continue;
+            if (material.color) material.color.set(rule.color);
+            if (role === 'paint' && 'map' in material) material.map = null;
+            if (Number.isFinite(rule.metal) && 'metalness' in material) material.metalness = rule.metal;
+            if (Number.isFinite(rule.rough) && 'roughness' in material) material.roughness = rule.rough;
+          }
+        }
+        if ('map' in material && material.map !== previousMap) material.needsUpdate = true;
+        if (base.color && material.color) material.color.multiplyScalar(brightness);
+        if (base.emissive && material.emissive) material.emissive.multiplyScalar(brightness);
       }
     });
   }
@@ -538,6 +573,7 @@ export class ModelPreview {
     this.original = bytes.slice(0);
     this.deviceMode = false;
     this.hiddenMaterials = null;
+    this.vehicleColors = null;
     this.model = gltf.scene;
     this.loadedAnimations = gltf.animations || [];
     this.model.name = 'CS_Car';
@@ -2167,7 +2203,6 @@ export class ModelPreview {
       });
       await this.loadDeviceLampTextures(lamps);
     }
-    if (!enabled) this.applyModelBrightness();
     this.yawPivot.add(this.model);
     this.deviceMode = enabled;
     this.syncModelShadowVisibility();
@@ -2192,6 +2227,7 @@ export class ModelPreview {
     // 模型换了实例，节点映射必须重建，否则联动预览会指向已废弃的对象
     await this.indexNodes(gltf);
     this.applyHiddenMaterials();
+    if (!enabled) this.applyModelBrightness();
   }
 
   setRotation(axis, degrees) {

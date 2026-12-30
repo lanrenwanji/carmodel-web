@@ -20,6 +20,7 @@ import {
 } from './bindings.js';
 import { createCarShadowCanvas, createTransparentShadowCanvas, shadowFootprint } from './shadow.js';
 import { selectedTriangles } from './selection.js';
+import { applyVehicleColorsToJson } from './vehicleColors.js';
 import {
   beamLobes,
   beamQuadGeometry,
@@ -74,7 +75,7 @@ export async function makeBydCar(options) {
   if (options?.modelType === 'other') return makeAnimatedOtherBydCar(options);
   const {
     sourceBytes, sourceName, transform, stats, bindings, deletions, quality,
-    removeShadow = false, brightness = 1, hiddenMaterials = [], onProgress,
+    removeShadow = false, brightness = 1, hiddenMaterials = [], colors = null, onProgress,
   } = options;
   const report = createProgressReporter(onProgress);
   const exportQuality = normalizeExportQuality(quality);
@@ -82,6 +83,7 @@ export async function makeBydCar(options) {
   await yieldToBrowser();
   const parsed = parseGlb(sourceBytes);
   dropHiddenSubmeshes(parsed, hiddenMaterials);
+  applyVehicleColorsToJson(parsed.json, colors);
   report(0.12, '正在烘焙材质');
   await yieldToBrowser();
   const baked = await bakeMaterialsForVehicle(parsed, brightness);
@@ -175,7 +177,7 @@ export async function makeBydCar(options) {
 
 async function makeAnimatedOtherBydCar({
   sourceBytes, sourceName, transform, stats, bindings, deletions, quality,
-  removeShadow = false, brightness = 1, hiddenMaterials = [], onProgress,
+  removeShadow = false, brightness = 1, hiddenMaterials = [], colors = null, onProgress,
 }) {
   const report = createProgressReporter(onProgress);
   const exportQuality = normalizeExportQuality(quality);
@@ -183,6 +185,7 @@ async function makeAnimatedOtherBydCar({
   await yieldToBrowser();
   const parsed = parseGlb(sourceBytes);
   dropHiddenSubmeshes(parsed, hiddenMaterials);
+  applyVehicleColorsToJson(parsed.json, colors);
   if (parsed.json.extensionsRequired?.length) {
     throw new Error(`该模型依赖暂不支持的 glTF 扩展：${parsed.json.extensionsRequired.join(', ')}`);
   }
@@ -5666,6 +5669,7 @@ export async function makeVehiclePreviewGlb(
   brightness = 1,
   onProgress = null,
   hiddenMaterials = [],
+  colors = null,
 ) {
   const report = createProgressReporter(onProgress);
   const exportQuality = normalizeExportQuality(quality);
@@ -5673,6 +5677,7 @@ export async function makeVehiclePreviewGlb(
   await yieldToBrowser();
   const parsed = parseGlb(sourceBytes);
   dropHiddenSubmeshes(parsed, hiddenMaterials);
+  applyVehicleColorsToJson(parsed.json, colors);
   report(0.12, '正在烘焙材质');
   await yieldToBrowser();
   const baked = await bakeMaterialsForVehicle(parsed, brightness);

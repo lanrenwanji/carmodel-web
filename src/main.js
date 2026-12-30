@@ -5,6 +5,16 @@ import { listSubmeshes, recommendedHiddenSubmeshes } from './submeshes.js';
 import { MODEL_FILE_ACCEPT, MODEL_FORMAT_HINT, prepareModelImport } from './importer.js';
 import { PROJECT_FILE_ACCEPT, makeProjectFile, readProjectFile } from './project.js';
 import {
+  COLOR_PALETTES,
+  COLOR_ROLE_IDS,
+  defaultVehicleColors,
+  detectVehicleColorMaterials,
+  hexToHsl,
+  hslToHex,
+  resolveVehicleColors,
+  sanitizeVehicleColors,
+} from './vehicleColors.js';
+import {
   animationNamesOf,
   BEAM_LOBE_MODES,
   BEAM_SHAPES,
@@ -273,6 +283,10 @@ app.innerHTML = `
                 <span class="setting-switch-track" aria-hidden="true"><span></span></span>
               </label>
             </section>
+            <section class="tool-section color-section" id="color-section" hidden>
+              <div class="section-title"><h3>车漆 · 轮毂 · 卡钳颜色</h3><span>配色同 3D 车况</span></div>
+              <div id="color-roles"></div>
+            </section>
             <section class="tool-section">
               <div class="section-title"><h3>删除多余部分</h3><span id="delete-summary">未删除</span></div>
               <button class="btn" id="delete-start" disabled><i data-lucide="trash-2"></i>框选删除区域</button>
@@ -456,6 +470,7 @@ const ui = Object.fromEntries([
   'binding-groups', 'binding-summary', 'binding-editor-host', 'binding-editor-title', 'demo-all', 'other-mode-note',
   'delete-start', 'delete-panel', 'delete-summary', 'undo', 'redo', 'dirty-state',
   'submesh-section', 'submesh-summary', 'submesh-list', 'submesh-show-all', 'submesh-recommend',
+  'color-section', 'color-roles',
   'workspace-triangles', 'workspace-selection', 'workspace-mode', 'workspace-index',
   'import-progress', 'import-progress-label', 'import-progress-percent', 'import-progress-bar',
   'binding-back', 'quality-summary', 'quality-custom', 'quality-triangles', 'quality-texture-size',
@@ -508,6 +523,181 @@ function renderModelBrightness() {
   ui['model-brightness-output'].textContent = `${percent}%`;
 }
 
+let vehicleColors = defaultVehicleColors();
+let colorHueKeep = {};
+
+function colorMaterialsSummary(materials) {
+  if (!Array.isArray(materials) || !materials.length) return '未选择';
+  const names = materials.map((index) => submeshes.find((item) => item.materialIndex === index)?.name || `材质 ${index + 1}`);
+  return names.length <= 2 ? names.join('、') : `${names[0]} 等 ${names.length} 个`;
+}
+
+function resolveCurrentVehicleColors() {
+  if (modelType !== 'vehicle') return null;
+  return resolveVehicleColors(vehicleColors);
+}
+
+function renderColorControls() {
+  const host = ui['color-roles'];
+  if (!host) return;
+  host.innerHTML = COLOR_ROLE_IDS.map((role) => {
+    const config = COLOR_PALETTES[role];
+    const swatches = config.options.map((option) => {
+      const style = option.color ? ` style="--swatch:${option.color}"` : '';
+      const type = option.id === 'model' ? ' model' : option.id === 'custom' ? ' custom' : '';
+      return `<button type="button" class="color-swatch${type}" data-color-choice="${option.id}" title="${escapeHtml(option.name)}" aria-label="${escapeHtml(option.name)}"${style}></button>`;
+    }).join('');
+    const sliders = [['h', '色相', 360], ['s', '饱和度', 100], ['l', '亮度', 100]].map(([key, label, max]) => `
+      <label class="color-hsl-row">
+        <span>${label}</span>
+        <input id="color-${role}-${key}" type="range" min="0" max="${max}" step="1" data-color-slider="${key}" data-color-role="${role}" aria-label="${config.label}${label}" />
+        <output id="color-${role}-${key}-out" for="color-${role}-${key}"></output>
+      </label>`).join('');
+    const materialList = submeshes.map((item) => `
+      <label class="color-material-row">
+        <input type="checkbox" data-color-material="${item.materialIndex}" />
+        <span>${escapeHtml(item.name)}</span>
+        <small>${item.triangles.toLocaleString()} 面</small>
+      </label>`).join('') || '<span class="color-no-material">模型里还没有可用材质</span>';
+    return `
+      <div class="color-role" data-color-role="${role}">
+        <div class="color-role-head"><span>${config.label}</span><strong id="color-value-${role}"></strong></div>
+        <div class="color-swatches" role="group" aria-label="${config.label}配色">${swatches}</div>
+        <div class="color-hsl" data-color-hsl="${role}">${sliders}</div>
+        <details class="color-materials">
+          <summary>作用材质 <span data-color-material-summary></span></summary>
+          <div class="color-material-list">${materialList}</div>
+        </details>
+      </div>`;
+  }).join('');
+  host.querySelectorAll('input[type="range"]').forEach((input) => {
+    wireContinuousHistory(input, { scope: 'vehicle-color', role: input.dataset.colorRole, channel: input.dataset.colorSlider });
+  });
+  syncColorControls();
+}
+
+function syncColorControls() {
+  const host = ui['color-roles'];
+  if (!host) return;
+  for (const role of COLOR_ROLE_IDS) {
+    const roleElement = host.querySelector(`[data-color-role="${role}"]`);
+    if (!roleElement) continue;
+    const state = vehicleColors[role];
+    const config = COLOR_PALETTES[role];
+    const active = config.options.find((option) => option.id === state.choice) || config.options[0];
+    roleElement.querySelectorAll('[data-color-choice]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.colorChoice === state.choice);
+      if (button.dataset.colorChoice === 'custom') button.style.setProperty('--swatch', state.custom);
+    });
+    const valueLabel = document.getElementById(`color-value-${role}`);
+    if (valueLabel) valueLabel.textContent = active.name;
+    const hslBox = roleElement.querySelector(`[data-color-hsl="${role}"]`);
+    if (hslBox) hslBox.hidden = state.choice !== 'custom';
+    const hsl = hexToHsl(state.custom);
+    if (hsl[1] < 3 && colorHueKeep[role] !== undefined) hsl[0] = colorHueKeep[role];
+    ['h', 's', 'l'].forEach((key, index) => {
+      const input = document.getElementById(`color-${role}-${key}`);
+      const output = document.getElementById(`color-${role}-${key}-out`);
+      if (input && document.activeElement !== input) input.value = hsl[index];
+      if (output) output.textContent = index === 0 ? `${hsl[index]}°` : `${hsl[index]}%`;
+    });
+    const selected = new Set(state.materials);
+    roleElement.querySelectorAll('[data-color-material]').forEach((checkbox) => {
+      checkbox.checked = selected.has(Number(checkbox.dataset.colorMaterial));
+    });
+    const summary = roleElement.querySelector('[data-color-material-summary]');
+    if (summary) summary.textContent = colorMaterialsSummary(state.materials);
+  }
+}
+
+function applyVehicleColorPreview() {
+  preview.setVehicleColors(resolveCurrentVehicleColors());
+  markDevicePreviewStale();
+  refreshDevicePreviewForQuality();
+}
+
+function resetVehicleColorsForModel() {
+  const visible = submeshes.filter((item) => !hiddenSubmeshes.has(item.materialIndex));
+  vehicleColors = defaultVehicleColors(detectVehicleColorMaterials(visible.length ? visible : submeshes));
+  colorHueKeep = {};
+  if (ui['color-section']) ui['color-section'].hidden = modelType !== 'vehicle';
+  renderColorControls();
+  preview.setVehicleColors(resolveCurrentVehicleColors());
+}
+
+ui['color-roles']?.addEventListener('click', (event) => {
+  if (!current) return;
+  const roleElement = event.target.closest?.('[data-color-role]');
+  const button = event.target.closest?.('[data-color-choice]');
+  if (!roleElement || !button) return;
+  const role = roleElement.dataset.colorRole;
+  const choice = button.dataset.colorChoice;
+  if (!vehicleColors[role] || vehicleColors[role].choice === choice) return;
+  snapshot({ scope: 'vehicle-color', role });
+  vehicleColors[role].choice = choice;
+  syncColorControls();
+  applyVehicleColorPreview();
+  setDirty();
+});
+
+ui['color-roles']?.addEventListener('change', (event) => {
+  if (!current) return;
+  const checkbox = event.target.closest?.('[data-color-material]');
+  if (!checkbox) return;
+  const roleElement = checkbox.closest('[data-color-role]');
+  const role = roleElement?.dataset.colorRole;
+  if (!role || !vehicleColors[role]) return;
+  snapshot({ scope: 'vehicle-color-material', role });
+  const materialIndex = Number(checkbox.dataset.colorMaterial);
+  const materials = new Set(vehicleColors[role].materials);
+  if (checkbox.checked) materials.add(materialIndex);
+  else materials.delete(materialIndex);
+  vehicleColors[role].materials = [...materials].sort((a, b) => a - b);
+  syncColorControls();
+  applyVehicleColorPreview();
+  setDirty();
+});
+
+ui['color-roles']?.addEventListener('input', (event) => {
+  if (!current) return;
+  const slider = event.target.closest?.('[data-color-slider]');
+  if (!slider) return;
+  const role = slider.dataset.colorRole;
+  if (!vehicleColors[role]) return;
+  const inputs = {
+    h: document.getElementById(`color-${role}-h`),
+    s: document.getElementById(`color-${role}-s`),
+    l: document.getElementById(`color-${role}-l`),
+  };
+  const values = ['h', 's', 'l'].map((key) => Number(inputs[key]?.value) || 0);
+  if (slider.dataset.colorSlider === 'h') {
+    if (values[1] < 25) {
+      values[1] = 70;
+      if (inputs.s) inputs.s.value = values[1];
+    }
+    if (values[2] > 85 || values[2] < 15) {
+      values[2] = 50;
+      if (inputs.l) inputs.l.value = values[2];
+    }
+    colorHueKeep[role] = values[0];
+  }
+  vehicleColors[role].choice = 'custom';
+  vehicleColors[role].custom = hslToHex(values[0], values[1], values[2]);
+  ['h', 's', 'l'].forEach((key, index) => {
+    const output = document.getElementById(`color-${role}-${key}-out`);
+    if (output) output.textContent = index === 0 ? `${values[0]}°` : `${values[index]}%`;
+  });
+  const customSwatch = ui['color-roles'].querySelector(`[data-color-role="${role}"] [data-color-choice="custom"]`);
+  if (customSwatch) customSwatch.style.setProperty('--swatch', vehicleColors[role].custom);
+  const valueLabel = document.getElementById(`color-value-${role}`);
+  if (valueLabel) valueLabel.textContent = '自定义';
+  ui['color-roles'].querySelectorAll(`[data-color-role="${role}"] [data-color-choice]`).forEach((button) => {
+    button.classList.toggle('active', button.dataset.colorChoice === 'custom');
+  });
+  applyVehicleColorPreview();
+  setDirty();
+});
+
 function activeSlot(slotOrId) {
   return slotForMode(slotOrId, modelType || 'vehicle');
 }
@@ -527,6 +717,7 @@ function updateModelTypeUi() {
   ui['empty-state-title'].textContent = config.emptyTitle;
   ui['model-type-switch'].classList.toggle('other', modelType === 'other');
   ui['other-mode-note'].hidden = modelType !== 'other';
+  if (ui['color-section']) ui['color-section'].hidden = modelType !== 'vehicle' || !current;
   document.querySelector('.editor-shell')?.setAttribute('data-model-type', modelType);
   renderIcons();
 }
@@ -564,6 +755,10 @@ function resetWorkspaceForTypeSelection() {
   submeshes = [];
   hiddenSubmeshes = new Set();
   renderSubmeshPanel();
+  vehicleColors = defaultVehicleColors();
+  colorHueKeep = {};
+  if (ui['color-section']) ui['color-section'].hidden = true;
+  renderColorControls();
   bindings.clear();
   bindableAnimations = [];
   openSlot = null;
@@ -977,9 +1172,10 @@ async function applyPreviewMode(device, requestId, bindingPhase) {
     const previewBindings = bindingsForOutput();
     const previewDeletions = deletions.map((item) => item.region);
     const quality = exportQuality();
+    const colors = resolveCurrentVehicleColors();
     const cacheKey = JSON.stringify({
       modelType, transform, bindings: previewBindings, deletions: previewDeletions,
-      quality, removeShadow, modelBrightness, hidden: [...hiddenSubmeshes],
+      quality, removeShadow, modelBrightness, hidden: [...hiddenSubmeshes], colors,
     });
     if (device && (!deviceGlbCache || deviceGlbCacheKey !== cacheKey)) {
       ui['mode-device'].textContent = '烘焙中…';
@@ -996,6 +1192,7 @@ async function applyPreviewMode(device, requestId, bindingPhase) {
         modelBrightness,
         updateImportProgress,
         [...hiddenSubmeshes],
+        colors,
       );
       if (requestId !== previewModeRequestId) return false;
       deviceGlbCache = nextDeviceGlb;
@@ -1192,6 +1389,7 @@ async function activatePreparedModel(prepared, {
   // 项目恢复时以项目里存的为准（restoreSnapshot 会覆盖）；新导入按命名规则给默认隐藏
   hiddenSubmeshes = editorState ? new Set() : recommendedHiddenSubmeshes(submeshes);
   applyHiddenSubmeshes();
+  resetVehicleColorsForModel();
   projectSaved = Boolean(editorState);
   ui['file-name'].textContent = displayName || prepared.name;
   setDirty(false);
@@ -1413,6 +1611,7 @@ function normalizeProjectState(raw) {
     heightOffset: finiteNumber(raw.heightOffset, 0),
     modelBrightness: normalizeModelBrightness(raw.modelBrightness),
     removeShadow: raw.removeShadow === true,
+    vehicleColors: raw.vehicleColors && typeof raw.vehicleColors === 'object' ? structuredClone(raw.vehicleColors) : null,
     transform: structuredClone(transform),
     activePanel: activePanelValue,
     openSlot: openSlotValue,
@@ -1928,6 +2127,7 @@ function captureSnapshot() {
     heightOffset: Number(ui['height-offset'].value) || 0,
     modelBrightness,
     removeShadow,
+    vehicleColors: structuredClone(vehicleColors),
     transform: preview.getExportTransform(),
     activePanel,
     openSlot,
@@ -2035,6 +2235,12 @@ function restoreSnapshot(snap, { markDirty = true } = {}) {
   removeShadow = snap.removeShadow === true;
   ui['remove-shadow'].checked = removeShadow;
   preview.setRemoveShadow(removeShadow);
+  if (snap.vehicleColors) {
+    vehicleColors = sanitizeVehicleColors(snap.vehicleColors, submeshes.map((item) => item.materialIndex), vehicleColors);
+    colorHueKeep = {};
+    renderColorControls();
+    preview.setVehicleColors(resolveCurrentVehicleColors());
+  }
   if (snap.selectionTool) {
     previewSelectionMode = snap.selectionTool.mode || 'smart';
     previewSelectionOperation = snap.selectionTool.operation || 'add';
@@ -4402,6 +4608,7 @@ async function generatePackage() {
       removeShadow,
       brightness: modelBrightness,
       hiddenMaterials: [...hiddenSubmeshes],
+      colors: resolveCurrentVehicleColors(),
       onProgress: updateImportProgress,
     });
     const blob = new Blob([result.bytes], { type: 'application/octet-stream' });
