@@ -40,6 +40,25 @@ export const COLOR_PALETTES = {
   },
 };
 
+// 车漆质感与 car3d-native Settings.java 的 FINISH 表逐项一致：
+// { metal, rough, coat, ccr, iri, thickLo, thickHi, flake }
+export const PAINT_FINISHES = [
+  { id: 'preset', name: '原厂', metal: null, rough: null, coat: null, ccr: null, iri: 0, thick: [250, 900], flake: 0 },
+  { id: 'gloss', name: '亮面', metal: 0.15, rough: 0.28, coat: 1, ccr: 0.03, iri: 0, thick: [250, 900], flake: 0 },
+  { id: 'metal', name: '金属', metal: 0.62, rough: 0.3, coat: 1, ccr: 0.03, iri: 0, thick: [250, 900], flake: 0.08 },
+  { id: 'pearl', name: '珠光', metal: 0.22, rough: 0.24, coat: 1, ccr: 0.03, iri: 0.8, thick: [120, 380], flake: 0.05 },
+  { id: 'satin', name: '缎面', metal: 0.35, rough: 0.46, coat: 0.4, ccr: 0.35, iri: 0, thick: [250, 900], flake: 0.04 },
+  { id: 'matte', name: '哑光', metal: 0.08, rough: 0.72, coat: 0, ccr: 0.03, iri: 0, thick: [250, 900], flake: 0 },
+  { id: 'frost', name: '磨砂金属', metal: 0.78, rough: 0.52, coat: 0, ccr: 0.03, iri: 0, thick: [250, 900], flake: 0.06 },
+  { id: 'candy', name: '糖果', metal: 0.5, rough: 0.14, coat: 1, ccr: 0.03, iri: 0, thick: [250, 900], flake: 0.06 },
+  { id: 'chrome', name: '电镀', metal: 1, rough: 0.06, coat: 1, ccr: 0.03, iri: 0, thick: [250, 900], flake: 0 },
+  { id: 'flip', name: '变色龙', metal: 0.55, rough: 0.24, coat: 1, ccr: 0.03, iri: 1, thick: [250, 900], flake: 0.06 },
+];
+
+export function paintFinishOf(value) {
+  return PAINT_FINISHES.find((item) => item.id === value) || PAINT_FINISHES[0];
+}
+
 export const COLOR_DEFAULT_CUSTOM = {
   paint: '#3a7bd5',
   rim: '#b8bcc4',
@@ -93,7 +112,7 @@ export function hexToLinearRgb(hex) {
 }
 
 export function defaultVehicleColors(detected = {}) {
-  const result = {};
+  const result = { finish: 'preset' };
   for (const role of COLOR_ROLE_IDS) {
     result[role] = {
       choice: 'model',
@@ -106,7 +125,7 @@ export function defaultVehicleColors(detected = {}) {
 
 export function sanitizeVehicleColors(raw, validMaterials = [], fallback = null) {
   const available = new Set(validMaterials);
-  const result = {};
+  const result = { finish: PAINT_FINISHES.some((item) => item.id === raw?.finish) ? raw.finish : 'preset' };
   for (const role of COLOR_ROLE_IDS) {
     const palette = COLOR_PALETTES[role].options;
     const entry = raw && typeof raw === 'object' && raw[role] && typeof raw[role] === 'object' ? raw[role] : {};
@@ -124,7 +143,8 @@ export function sanitizeVehicleColors(raw, validMaterials = [], fallback = null)
 }
 
 export function resolveVehicleColors(colors) {
-  const result = {};
+  const finish = paintFinishOf(colors?.finish);
+  const result = { finish: finish.id };
   for (const role of COLOR_ROLE_IDS) {
     const state = colors?.[role] || {};
     const options = COLOR_PALETTES[role].options;
@@ -142,11 +162,17 @@ export function resolveVehicleColors(colors) {
       metal = option.metal;
       rough = option.rough;
     }
+    // 车漆质感覆盖油漆的金属度 / 粗糙度，并附带 clearcoat / iridescence 参数
+    if (role === 'paint' && finish.id !== 'preset') {
+      metal = finish.metal;
+      rough = finish.rough;
+    }
     result[role] = {
       color,
       metal,
       rough,
       materials: [...new Set((Array.isArray(state.materials) ? state.materials : []).filter(Number.isInteger))],
+      ...(role === 'paint' ? { finish: { ...finish } } : {}),
     };
   }
   return result;
@@ -154,12 +180,13 @@ export function resolveVehicleColors(colors) {
 
 function resolvedRole(role, state) {
   // 调用方可能传原始选择状态 { choice, custom, materials }，
-  // 也可能传 resolveVehicleColors() 之后的结果 { color, metal, rough, materials }。
+  // 也可能传 resolveVehicleColors() 之后的结果 { color, metal, rough, materials, finish }。
   if (state && typeof state === 'object' && !('choice' in state) && ('color' in state)) {
     return {
       color: normalizeHexColor(state.color),
       metal: state.metal,
       rough: state.rough,
+      finish: state.finish,
       materials: [...new Set((Array.isArray(state.materials) ? state.materials : []).filter(Number.isInteger))],
     };
   }
@@ -183,6 +210,32 @@ export function applyVehicleColorsToJson(json, colors) {
       if (role === 'paint') delete pbr.baseColorTexture;
       if (Number.isFinite(rule.metal)) pbr.metallicFactor = rule.metal;
       if (Number.isFinite(rule.rough)) pbr.roughnessFactor = rule.rough;
+      if (role === 'paint') {
+        const finish = paintFinishOf(colors?.paint?.finish?.id || colors?.finish);
+        if (finish.id !== 'preset') {
+          pbr.metallicFactor = finish.metal;
+          pbr.roughnessFactor = finish.rough;
+          material.extensions = {
+            ...(material.extensions || {}),
+            KHR_materials_clearcoat: {
+              clearcoatFactor: finish.coat,
+              clearcoatRoughnessFactor: finish.ccr,
+            },
+            KHR_materials_iridescence: {
+              iridescenceFactor: finish.iri,
+              iridescenceIor: 1.8,
+              iridescenceThicknessMinimum: finish.thick[0],
+              iridescenceThicknessMaximum: finish.thick[1],
+            },
+          };
+          material.extras = { ...(material.extras || {}), vehicleFinish: finish.id, vehicleFlake: finish.flake };
+          json.extensionsUsed = [...new Set([
+            ...(json.extensionsUsed || []),
+            'KHR_materials_clearcoat',
+            'KHR_materials_iridescence',
+          ])];
+        }
+      }
     }
   }
 }
@@ -212,6 +265,7 @@ export function detectVehicleColorMaterials(submeshes = []) {
     /tire|tyre|轮胎/i,
   );
   return {
+    finish: 'preset',
     paint: [...new Set(paint)],
     rim: [...new Set(rim)],
     caliper: [...new Set(caliper)],
