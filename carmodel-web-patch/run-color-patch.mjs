@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
+const mainFile = path.join(root, 'src', 'main.js');
+const alreadyPatched = fs.existsSync(mainFile) && fs.readFileSync(mainFile, 'utf8').includes("from './vehicleColors.js'");
 
-if (!fs.existsSync(path.join(root, 'src', 'vehicleColors.js'))) {
+if (!alreadyPatched) {
   const script = path.join(here, 'apply-color-patch.mjs');
   if (!fs.existsSync(script)) {
     const packed = fs.readFileSync(path.join(here, 'apply-color-patch.mjs.gz.b64'), 'utf8').trim();
