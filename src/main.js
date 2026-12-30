@@ -1,16 +1,19 @@
 import './style.css';
 import { ModelPreview } from './preview.js';
 import { bakeSubmeshVisibility, combineAnimations, convertLegacyMaterials, decodeDracoMeshes, decodeMeshoptBuffers, embedGlbResources, makeBydCar, makeVehiclePreviewGlb, normalizeComboSegments, normalizeGltfExtensions, removeAnimation } from './package.js';
+import { buildCarLogoFromGlb, packCarLogoZip } from './carlogoExport.js';
 import { listSubmeshes, recommendedHiddenSubmeshes } from './submeshes.js';
 import { MODEL_FILE_ACCEPT, MODEL_FORMAT_HINT, prepareModelImport } from './importer.js';
 import { PROJECT_FILE_ACCEPT, makeProjectFile, readProjectFile } from './project.js';
 import {
   COLOR_PALETTES,
   COLOR_ROLE_IDS,
+  PAINT_FINISHES,
   defaultVehicleColors,
   detectVehicleColorMaterials,
   hexToHsl,
   hslToHex,
+  paintFinishOf,
   resolveVehicleColors,
   sanitizeVehicleColors,
 } from './vehicleColors.js';
@@ -165,6 +168,7 @@ app.innerHTML = `
         <button class="icon-btn project-action" id="save-project" type="button" title="保存项目 (Ctrl+S)" disabled><i data-lucide="save"></i></button>
         <button class="btn command-check" data-panel-target="check"><i data-lucide="check-circle-2"></i><span>检查</span></button>
         <button class="btn" id="export-glb" disabled title="导出当前模型为 GLB"><i data-lucide="download"></i><span>导出 GLB</span></button>
+        <button class="btn" id="export-carlogo" disabled title="导出高德 9.5 车标包（carLogo.dat）"><i data-lucide="download"></i><span>9.5 车标</span></button>
         <button class="btn primary" id="generate" disabled><i data-lucide="download"></i><span id="generate-label">原始 · 生成车模包</span></button>
       </div>
     </header>
@@ -343,6 +347,7 @@ app.innerHTML = `
             </section>
             <div class="status-list" id="status-list">${status('warn', '…', '导入模型后开始检查')}</div>
             <button class="btn inspector-export-glb" id="mobile-export-glb" disabled><i data-lucide="download"></i>导出 GLB</button>
+            <button class="btn inspector-export-carlogo" id="mobile-export-carlogo" disabled><i data-lucide="download"></i>导出 9.5 车标</button>
             <button class="btn primary inspector-generate" id="mobile-generate" disabled><i data-lucide="download"></i>生成车模包</button>
           </div>
         </section>
@@ -466,7 +471,7 @@ const ui = Object.fromEntries([
   'source-format-label',
   'rotation-x', 'rotation-y', 'rotation-z', 'target-length', 'target-length-label', 'height-offset',
   'model-brightness', 'model-brightness-output', 'remove-shadow', 'orientation-mode-hint', 'status-list',
-  'generate', 'mobile-generate', 'mobile-generate-shortcut', 'export-glb', 'mobile-export-glb', 'save-project', 'mobile-save-project',
+  'generate', 'mobile-generate', 'mobile-generate-shortcut', 'export-glb', 'mobile-export-glb', 'export-carlogo', 'mobile-export-carlogo', 'save-project', 'mobile-save-project',
   'open-project', 'inspector-open-project', 'reset-rotation', 'mobile-reset', 'mode-web', 'mode-device',
   'mode-web-mobile', 'mode-device-mobile',
   'binding-groups', 'binding-summary', 'binding-editor-host', 'binding-editor-title', 'demo-all', 'other-mode-note',
@@ -539,6 +544,15 @@ function resolveCurrentVehicleColors() {
   return resolveVehicleColors(vehicleColors);
 }
 
+function renderPaintFinishHtml() {
+  const active = paintFinishOf(vehicleColors.finish);
+  const buttons = PAINT_FINISHES.map((item) => `<button type="button" class="color-finish-btn${item.id === active.id ? ' active' : ''}" data-finish-choice="${item.id}" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`).join('');
+  return `<div class="color-finish" data-color-finish>
+    <div class="color-role-head"><span>车漆质感</span><strong id="color-value-finish">${escapeHtml(active.name)}</strong></div>
+    <div class="color-finish-grid" role="group" aria-label="车漆质感">${buttons}</div>
+  </div>`;
+}
+
 function renderColorControls() {
   const host = ui['color-roles'];
   if (!host) return;
@@ -570,7 +584,7 @@ function renderColorControls() {
           <summary>作用材质 <span data-color-material-summary></span></summary>
           <div class="color-material-list">${materialList}</div>
         </details>
-      </div>`;
+      </div>${role === 'paint' ? renderPaintFinishHtml() : ''}`;
   }).join('');
   host.querySelectorAll('input[type="range"]').forEach((input) => {
     wireContinuousHistory(input, { scope: 'vehicle-color', role: input.dataset.colorRole, channel: input.dataset.colorSlider });
@@ -597,6 +611,11 @@ function syncColorControls() {
     if (hslBox) hslBox.hidden = state.choice !== 'custom';
     const hsl = hexToHsl(state.custom);
     if (hsl[1] < 3 && colorHueKeep[role] !== undefined) hsl[0] = colorHueKeep[role];
+    if (hslBox) {
+      hslBox.style.setProperty('--custom-h', String(hsl[0]));
+      hslBox.style.setProperty('--custom-s', `${hsl[1]}%`);
+      hslBox.style.setProperty('--custom-l', `${hsl[2]}%`);
+    }
     ['h', 's', 'l'].forEach((key, index) => {
       const input = document.getElementById(`color-${role}-${key}`);
       const output = document.getElementById(`color-${role}-${key}-out`);
@@ -610,6 +629,12 @@ function syncColorControls() {
     const summary = roleElement.querySelector('[data-color-material-summary]');
     if (summary) summary.textContent = colorMaterialsSummary(state.materials);
   }
+  const finishNow = paintFinishOf(vehicleColors.finish);
+  host.querySelectorAll('[data-finish-choice]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.finishChoice === finishNow.id);
+  });
+  const finishLabel = document.getElementById('color-value-finish');
+  if (finishLabel) finishLabel.textContent = finishNow.name;
 }
 
 function applyVehicleColorPreview() {
@@ -637,6 +662,19 @@ ui['color-roles']?.addEventListener('click', (event) => {
   if (!vehicleColors[role] || vehicleColors[role].choice === choice) return;
   snapshot({ scope: 'vehicle-color', role });
   vehicleColors[role].choice = choice;
+  syncColorControls();
+  applyVehicleColorPreview();
+  setDirty();
+});
+
+ui['color-roles']?.addEventListener('click', (event) => {
+  if (!current) return;
+  const finishButton = event.target.closest?.('[data-finish-choice]');
+  if (!finishButton) return;
+  const nextFinish = paintFinishOf(finishButton.dataset.finishChoice).id;
+  if (paintFinishOf(vehicleColors.finish).id === nextFinish) return;
+  snapshot({ scope: 'vehicle-color-finish' });
+  vehicleColors.finish = nextFinish;
   syncColorControls();
   applyVehicleColorPreview();
   setDirty();
@@ -1115,6 +1153,8 @@ function closeGenerateDialog() {
 
 ui['export-glb'].addEventListener('click', exportGlb);
 ui['mobile-export-glb'].addEventListener('click', exportGlb);
+ui['export-carlogo'].addEventListener('click', exportCarLogo);
+ui['mobile-export-carlogo'].addEventListener('click', exportCarLogo);
 ui.generate.addEventListener('click', openGenerateDialog);
 ui['mobile-generate'].addEventListener('click', openGenerateDialog);
 document.getElementById('mobile-generate-shortcut')?.addEventListener('click', openGenerateDialog);
@@ -1708,6 +1748,8 @@ function validateStats(stats, orientation, importInfo = null) {
   ui.generate.disabled = false;
   ui['export-glb'].disabled = false;
   ui['mobile-export-glb'].disabled = false;
+  ui['export-carlogo'].disabled = false;
+  ui['mobile-export-carlogo'].disabled = false;
   ui['mobile-generate'].disabled = false;
   document.getElementById('mobile-generate-shortcut').disabled = false;
   ui.generate.title = '生成车模包';
@@ -1725,6 +1767,8 @@ function setControls(enabled) {
   ui.generate.disabled = !enabled;
   ui['export-glb'].disabled = !enabled;
   ui['mobile-export-glb'].disabled = !enabled;
+  ui['export-carlogo'].disabled = !enabled;
+  ui['mobile-export-carlogo'].disabled = !enabled;
   ui['mobile-generate'].disabled = !enabled;
   document.getElementById('mobile-generate-shortcut').disabled = !enabled;
   ui['save-project'].disabled = !enabled;
@@ -4632,6 +4676,60 @@ async function exportGlb() {
     console.error(error);
     setStatuses([['bad', '×', `GLB 导出失败：${error.message || '未知错误'}`]]);
     showMessage(`GLB 导出失败：${error.message || '未知错误'}`, 'error');
+  } finally {
+    finishImportProgress();
+    buttons.forEach((button, index) => {
+      if (!button) return;
+      button.disabled = false;
+      button.classList.remove('busy');
+      button.innerHTML = labels[index];
+    });
+    renderIcons();
+  }
+}
+
+async function exportCarLogo() {
+  if (!current || !preview.model) return;
+  const buttons = [ui['export-carlogo'], ui['mobile-export-carlogo']];
+  const labels = buttons.map((button) => button?.innerHTML || '');
+  buttons.forEach((button) => { if (button) { button.disabled = true; button.classList.add('busy'); } });
+  if (ui['export-carlogo']) ui['export-carlogo'].innerHTML = '<span class="spinner"></span><span>生成中…</span>';
+  if (ui['mobile-export-carlogo']) ui['mobile-export-carlogo'].innerHTML = '<span class="spinner"></span>生成中…';
+  const quality = exportQuality();
+  setStatuses([['warn', '…', '正在生成高德 9.5 车标']]);
+  updateImportProgress({ progress: 0, label: '正在准备导出 9.5 车标' });
+  try {
+    const result = await makeVehiclePreviewGlb(
+      current.bytes,
+      preview.getExportTransform(),
+      bindingsForOutput(),
+      deletions.map((item) => item.region),
+      quality,
+      modelType,
+      true,
+      modelBrightness,
+      updateImportProgress,
+      [...hiddenSubmeshes],
+      resolveCurrentVehicleColors(),
+    );
+    updateImportProgress({ progress: 0.38, label: '正在制作 9.5 车标' });
+    const logo = await buildCarLogoFromGlb(result.glb, { onProgress: updateImportProgress });
+    const name = projectBaseName(current.sourceName || current.file?.name || 'custom-model');
+    updateImportProgress({ progress: 0.94, label: '正在打包车标' });
+    const zipBytes = await packCarLogoZip(logo, name);
+    downloadBytes(zipBytes, `${safeName(name)}-高德9.5车标.zip`);
+    updateSteps(4);
+    setStatuses([
+      ['good', '✓', `9.5 车标已导出：${formatBytes(zipBytes.byteLength)}`],
+      ['good', '✓', `网格：${logo.stats.triangles.toLocaleString()} 三角面 / ${logo.stats.vertices.toLocaleString()} 顶点${logo.stats.simplified ? '（已自动减面）' : ''}`],
+      ['good', '✓', '已烘焙当前车漆、轮毂、卡钳颜色与车漆质感'],
+      ['good', '✓', '包含 carLogo.dat、carLogoLow.dat、车标贴图.png、说明.txt'],
+    ]);
+    showMessage(`9.5 车标已导出：${formatBytes(zipBytes.byteLength)}`, 'success');
+  } catch (error) {
+    console.error(error);
+    setStatuses([['bad', '×', `9.5 车标导出失败：${error.message || '未知错误'}`]]);
+    showMessage(`9.5 车标导出失败：${error.message || '未知错误'}`, 'error');
   } finally {
     finishImportProgress();
     buttons.forEach((button, index) => {

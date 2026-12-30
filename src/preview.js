@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh';
 import {
   eventVariantsOf,
@@ -275,6 +276,16 @@ export class ModelPreview {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 
     this.scene = new THREE.Scene();
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const room = new RoomEnvironment();
+      this.scene.environment = pmrem.fromScene(room, 0.04).texture;
+      this.scene.environmentIntensity = 0.6;
+      room.dispose?.();
+      pmrem.dispose();
+    } catch (error) {
+      console.warn('环境反射初始化失败', error);
+    }
     // 事件转向：模型挂在这个原点处的枢轴下，绕世界竖直轴原地转（与导出的 BYD_YAW 节点一致）
     this.yawPivot = new THREE.Group();
     this.yawPivot.name = 'BYD_YAW';
@@ -423,6 +434,64 @@ export class ModelPreview {
         if (base.color && material.color) material.color.multiplyScalar(brightness);
         if (base.emissive && material.emissive) material.emissive.multiplyScalar(brightness);
       }
+    });
+    this.applyPaintFinish();
+  }
+
+  applyPaintFinish() {
+    if (!this.model) return;
+    const rule = this.vehicleColors?.paint;
+    if (!rule || !Array.isArray(rule.materials) || !rule.materials.length) return;
+    const finish = rule.finish || null;
+    const enabled = Boolean(finish && finish.id && finish.id !== 'preset');
+    const materialIndex = new Map();
+    for (const [mesh, meta] of this.selectionMeshes || []) {
+      const index = this.primitiveOf(meta)?.material;
+      if (!Number.isInteger(index)) continue;
+      const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of list) if (material) materialIndex.set(material, index);
+    }
+    const swapCache = this.paintMaterialSwaps || (this.paintMaterialSwaps = new WeakMap());
+    this.model.traverse((object) => {
+      if (!object.isMesh || !object.material || isShadowObject(object)) return;
+      const wasArray = Array.isArray(object.material);
+      const materials = wasArray ? object.material : [object.material];
+      let changed = false;
+      const next = materials.map((material) => {
+        if (!material) return material;
+        const index = materialIndex.get(material);
+        if (!Number.isInteger(index) || !rule.materials.includes(index)) return material;
+        let target = material;
+        if (!target.isMeshPhysicalMaterial) {
+          let physical = swapCache.get(material);
+          if (!physical) {
+            physical = new THREE.MeshPhysicalMaterial();
+            THREE.MeshStandardMaterial.prototype.copy.call(physical, material);
+            physical.userData = { ...(material.userData || {}) };
+            physical.userData.modelBrightnessBase = material.userData?.modelBrightnessBase;
+            swapCache.set(material, physical);
+          }
+          target = physical;
+          changed = true;
+        }
+        if (enabled) {
+          if (Number.isFinite(finish.metal)) target.metalness = finish.metal;
+          if (Number.isFinite(finish.rough)) target.roughness = finish.rough;
+          target.clearcoat = finish.coat ?? 0;
+          target.clearcoatRoughness = finish.ccr ?? 0.03;
+          target.iridescence = finish.iri ?? 0;
+          target.iridescenceIOR = 1.8;
+          target.iridescenceThicknessRange = [finish.thick?.[0] ?? 250, finish.thick?.[1] ?? 900];
+          target.sheen = 0;
+        } else {
+          target.clearcoat = 0;
+          target.clearcoatRoughness = 0;
+          target.iridescence = 0;
+        }
+        target.needsUpdate = true;
+        return target;
+      });
+      if (changed) object.material = wasArray ? next : next[0];
     });
   }
 
