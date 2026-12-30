@@ -23,13 +23,20 @@
     <script>
       (function () {
         if (!('serviceWorker' in navigator)) return;
+        let refreshing = false;
+        function reloadForSw() {
+          if (refreshing) return;
+          refreshing = true;
+          location.reload();
+        }
+        navigator.serviceWorker.addEventListener('controllerchange', reloadForSw);
         const reloaded = sessionStorage.getItem('colorPatchSwReload');
-        navigator.serviceWorker.register('./sw.js').then(function () {
+        navigator.serviceWorker.register('./sw.js?v=2').then(function () {
           return navigator.serviceWorker.ready;
         }).then(function () {
           if (!navigator.serviceWorker.controller && !reloaded) {
             sessionStorage.setItem('colorPatchSwReload', '1');
-            location.reload();
+            reloadForSw();
           }
         }).catch(function (error) {
           console.error(error);

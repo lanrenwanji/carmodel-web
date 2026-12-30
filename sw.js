@@ -99,6 +99,13 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== scopeUrl.origin) return;
   if (!url.pathname.startsWith(scopePath)) return;
 
+  // 每次打开/刷新页面都重建虚拟补丁文件，避免仓库源码更新后仍使用旧缓存
+  if (request.mode === 'navigate') {
+    preparePromise = null;
+    virtualFiles.clear();
+    return;
+  }
+
   const relative = url.pathname.slice(scopePath.length);
   // public 下的静态资源在仓库根目录的 public/ 子目录里
   if (/^(?:templates\/|basis\/|draco\/|logo\.svg$|favicon\.ico$)/.test(relative)) {
