@@ -41,7 +41,7 @@ async function prepare() {
         'src/preview.js',
         'src/package.js',
         'src/style.css',
-        'carmodel-web-patch/vehicleColors.js',
+        'src/vehicleColors.js',
       ];
       const contents = await Promise.all(targets.map((item) => fetchText(item)));
       targets.forEach((item, index) => virtualFiles.set(`${virtualRoot}/${item}`, contents[index]));
