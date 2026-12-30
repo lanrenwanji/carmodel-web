@@ -152,11 +152,24 @@ export function resolveVehicleColors(colors) {
   return result;
 }
 
+function resolvedRole(role, state) {
+  // 调用方可能传原始选择状态 { choice, custom, materials }，
+  // 也可能传 resolveVehicleColors() 之后的结果 { color, metal, rough, materials }。
+  if (state && typeof state === 'object' && !('choice' in state) && ('color' in state)) {
+    return {
+      color: normalizeHexColor(state.color),
+      metal: state.metal,
+      rough: state.rough,
+      materials: [...new Set((Array.isArray(state.materials) ? state.materials : []).filter(Number.isInteger))],
+    };
+  }
+  return resolveVehicleColors({ [role]: state })[role];
+}
+
 export function applyVehicleColorsToJson(json, colors) {
   if (!json?.materials || !colors) return;
-  const resolved = resolveVehicleColors(colors);
   for (const role of ['paint', 'rim', 'caliper']) {
-    const rule = resolved[role];
+    const rule = resolvedRole(role, colors[role]);
     if (!rule?.color || !rule.materials.length) continue;
     const rgb = hexToLinearRgb(rule.color);
     if (!rgb) continue;
