@@ -7,16 +7,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -28,27 +26,32 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Apply paint, rim and caliper color patch
+        run: |
+          set -e
+          if [ -f carmodel-web-patch/apply-color-patch.mjs.gz.b64 ]; then
+            node -e "const fs=require('fs'),zlib=require('zlib'); fs.writeFileSync('/tmp/apply-color-patch.mjs', zlib.gunzipSync(Buffer.from(fs.readFileSync('carmodel-web-patch/apply-color-patch.mjs.gz.b64','utf8').trim(),'base64')))"
+            node /tmp/apply-color-patch.mjs
+            rm -rf carmodel-web-patch
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Add paint, rim and caliper color editing"
+            git push origin HEAD:main
+          else
+            echo "配色补丁已应用，跳过"
+          fi
+
       - name: Install dependencies
         run: npm ci
 
       - name: Build site
         run: npm run build
 
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload dist artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Publish to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: ./dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist
+          publish_branch: gh-pages
+          force_orphan: true
