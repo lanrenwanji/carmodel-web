@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node carmodel-web-patch/run-color-patch.mjs",
     "dev": "vite",
+    "prebuild": "node carmodel-web-patch/run-color-patch.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },
