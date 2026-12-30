@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const mainFile = path.join(root, 'src', 'main.js');
-const alreadyPatched = fs.existsSync(mainFile) && fs.readFileSync(mainFile, 'utf8').includes("from './vehicleColors.js'");
+const mainText = fs.existsSync(mainFile) ? fs.readFileSync(mainFile, 'utf8') : '';
+const alreadyPatched = mainText.includes("from './vehicleColors.js'") && mainText.includes('id="export-glb"');
 
 if (!alreadyPatched) {
   const script = path.join(here, 'apply-color-patch.mjs');
