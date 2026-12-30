@@ -596,3 +596,6 @@ a.icon-btn { text-decoration: none; }
 .color-material-row span { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
 .color-material-row small { color: var(--ink-3); white-space: nowrap; }
 .color-no-material { color: var(--ink-3); }
+
+.inspector-export-glb { width: 100%; margin-top: 18px; }
+.inspector-export-glb + .inspector-generate { margin-top: 10px; }

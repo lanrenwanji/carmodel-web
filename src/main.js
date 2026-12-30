@@ -164,6 +164,7 @@ app.innerHTML = `
         <button class="icon-btn project-action" id="open-project" type="button" title="打开项目"><i data-lucide="folder-open"></i></button>
         <button class="icon-btn project-action" id="save-project" type="button" title="保存项目 (Ctrl+S)" disabled><i data-lucide="save"></i></button>
         <button class="btn command-check" data-panel-target="check"><i data-lucide="check-circle-2"></i><span>检查</span></button>
+        <button class="btn" id="export-glb" disabled title="导出当前模型为 GLB"><i data-lucide="download"></i><span>导出 GLB</span></button>
         <button class="btn primary" id="generate" disabled><i data-lucide="download"></i><span id="generate-label">原始 · 生成车模包</span></button>
       </div>
     </header>
@@ -341,6 +342,7 @@ app.innerHTML = `
               </div>
             </section>
             <div class="status-list" id="status-list">${status('warn', '…', '导入模型后开始检查')}</div>
+            <button class="btn inspector-export-glb" id="mobile-export-glb" disabled><i data-lucide="download"></i>导出 GLB</button>
             <button class="btn primary inspector-generate" id="mobile-generate" disabled><i data-lucide="download"></i>生成车模包</button>
           </div>
         </section>
@@ -464,7 +466,7 @@ const ui = Object.fromEntries([
   'source-format-label',
   'rotation-x', 'rotation-y', 'rotation-z', 'target-length', 'target-length-label', 'height-offset',
   'model-brightness', 'model-brightness-output', 'remove-shadow', 'orientation-mode-hint', 'status-list',
-  'generate', 'mobile-generate', 'mobile-generate-shortcut', 'save-project', 'mobile-save-project',
+  'generate', 'mobile-generate', 'mobile-generate-shortcut', 'export-glb', 'mobile-export-glb', 'save-project', 'mobile-save-project',
   'open-project', 'inspector-open-project', 'reset-rotation', 'mobile-reset', 'mode-web', 'mode-device',
   'mode-web-mobile', 'mode-device-mobile',
   'binding-groups', 'binding-summary', 'binding-editor-host', 'binding-editor-title', 'demo-all', 'other-mode-note',
@@ -1111,6 +1113,8 @@ function closeGenerateDialog() {
   ui['generate-dialog'].hidden = true;
 }
 
+ui['export-glb'].addEventListener('click', exportGlb);
+ui['mobile-export-glb'].addEventListener('click', exportGlb);
 ui.generate.addEventListener('click', openGenerateDialog);
 ui['mobile-generate'].addEventListener('click', openGenerateDialog);
 document.getElementById('mobile-generate-shortcut')?.addEventListener('click', openGenerateDialog);
@@ -1702,6 +1706,8 @@ function validateStats(stats, orientation, importInfo = null) {
   results.push(['good', '✓', '模型结构已完成解析']);
   setStatuses(results);
   ui.generate.disabled = false;
+  ui['export-glb'].disabled = false;
+  ui['mobile-export-glb'].disabled = false;
   ui['mobile-generate'].disabled = false;
   document.getElementById('mobile-generate-shortcut').disabled = false;
   ui.generate.title = '生成车模包';
@@ -1717,6 +1723,8 @@ function setControls(enabled) {
     'model-brightness', 'remove-shadow',
   ]) ui[id].disabled = !enabled;
   ui.generate.disabled = !enabled;
+  ui['export-glb'].disabled = !enabled;
+  ui['mobile-export-glb'].disabled = !enabled;
   ui['mobile-generate'].disabled = !enabled;
   document.getElementById('mobile-generate-shortcut').disabled = !enabled;
   ui['save-project'].disabled = !enabled;
@@ -4583,6 +4591,57 @@ function playCurrentBinding(phase = 'on') {
   // 框选时已经有选区盒了，再叠一个高亮框只会互相干扰
   if (!binding.region && !binding.selection) preview.highlightPart(binding.nodeIndices);
   preview.previewBinding(slot, binding, phase);
+}
+
+async function exportGlb() {
+  if (!current || !preview.model) return;
+  const buttons = [ui['export-glb'], ui['mobile-export-glb']];
+  const labels = buttons.map((button) => button?.innerHTML || '');
+  buttons.forEach((button) => { if (button) { button.disabled = true; button.classList.add('busy'); } });
+  if (ui['export-glb']) ui['export-glb'].innerHTML = '<span class="spinner"></span><span>导出中…</span>';
+  if (ui['mobile-export-glb']) ui['mobile-export-glb'].innerHTML = '<span class="spinner"></span>导出中…';
+  const quality = exportQuality();
+  setStatuses([['warn', '…', `正在导出 GLB（${quality.label}质量）`]]);
+  updateImportProgress({ progress: 0, label: '正在准备导出 GLB' });
+  try {
+    const result = await makeVehiclePreviewGlb(
+      current.bytes,
+      preview.getExportTransform(),
+      bindingsForOutput(),
+      deletions.map((item) => item.region),
+      quality,
+      modelType,
+      removeShadow,
+      modelBrightness,
+      updateImportProgress,
+      [...hiddenSubmeshes],
+      resolveCurrentVehicleColors(),
+    );
+    const bytes = result.glb;
+    const name = projectBaseName(current.sourceName || current.file?.name || 'custom-model');
+    downloadBytes(bytes, `${safeName(name)}.glb`);
+    updateSteps(4);
+    setStatuses([
+      ['good', '✓', `GLB 已导出：${formatBytes(bytes.byteLength)}`],
+      ['good', '✓', `导出质量：${quality.label}`],
+      ['good', '✓', `模型亮度：${Math.round(modelBrightness * 100)}%`],
+      ['good', '✓', '已包含当前颜色、隐藏部件和联动设置'],
+    ]);
+    showMessage(`GLB 已导出：${formatBytes(bytes.byteLength)}`, 'success');
+  } catch (error) {
+    console.error(error);
+    setStatuses([['bad', '×', `GLB 导出失败：${error.message || '未知错误'}`]]);
+    showMessage(`GLB 导出失败：${error.message || '未知错误'}`, 'error');
+  } finally {
+    finishImportProgress();
+    buttons.forEach((button, index) => {
+      if (!button) return;
+      button.disabled = false;
+      button.classList.remove('busy');
+      button.innerHTML = labels[index];
+    });
+    renderIcons();
+  }
 }
 
 async function generatePackage() {
