@@ -30,9 +30,9 @@ const AXIS_VECTOR = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 export const BINDING_SLOTS = [
   { id: 'CS_Lower', label: '近光灯', group: '灯光', kind: 'lamp', color: '#fff6d5' },
   { id: 'CS_High', label: '远光灯', group: '灯光', kind: 'lamp', color: '#ffffff' },
-  { id: 'CS_Clearance', label: '示宽灯', group: '灯光', kind: 'lamp', color: '#ffe9b0' },
+  { id: 'CS_Clearance', label: '后尾灯', group: '灯光', kind: 'lamp', color: '#ff3b2f' },
   { id: 'CS_Stop', label: '刹车灯', group: '灯光', kind: 'lamp', color: '#ff2a1a' },
-  { id: 'CS_Fog', label: '雾灯', group: '灯光', kind: 'lamp', color: '#fff0c0' },
+  { id: 'CS_Fog', label: '后雾灯', group: '灯光', kind: 'lamp', color: '#ff2a1a' },
   { id: 'CS_Daytime', label: '日行灯', group: '灯光', kind: 'lamp', color: '#eaf4ff' },
   { id: 'CS_Backup', label: '倒车灯', group: '灯光', kind: 'lamp', color: '#ffffff' },
 
@@ -65,6 +65,8 @@ const OTHER_SLOT_PRESENTATION = {
   CS_Lower: { trigger: '近光灯打开时触发' },
   CS_High: { trigger: '远光灯打开时触发' },
   CS_Stop: { trigger: '刹车灯打开时触发' },
+  CS_Clearance: { trigger: '后尾灯打开时触发' },
+  CS_Fog: { trigger: '后雾灯打开时触发' },
   CS_Daytime: { trigger: '日行灯打开时触发' },
   CS_LF: { trigger: '左前门打开或关闭时触发' },
   CS_RF: { trigger: '右前门打开或关闭时触发' },
@@ -320,10 +322,8 @@ export function actionKindOf(slot, params = {}) {
   return OTHER_ACTION_OPTIONS[slot?.kind]?.some((option) => option.value === value) ? value : slot?.kind;
 }
 
-// 页面暂时隐藏这三个绑定入口；槽位定义和导出兼容逻辑继续保留，方便后续恢复。
+// 页面暂时隐藏倒车灯绑定入口；槽位定义和导出兼容逻辑继续保留，方便后续恢复。
 const PAGE_HIDDEN_SLOT_IDS = new Set([
-  'CS_Clearance', // 示宽灯
-  'CS_Fog', // 雾灯
   'CS_Backup', // 倒车灯
 ]);
 
@@ -465,7 +465,7 @@ export function isLampSlot(slot) {
 const BEAM_SLOT_DEFAULTS = {
   CS_Lower: { direction: 'front', enabled: true, length: 2.2, width: 1.75, intensity: 0.6, spread: 0.45 },
   CS_High: { direction: 'front', enabled: true, length: 2.8, width: 1.9, intensity: 0.75, spread: 0.6 },
-  CS_Fog: { direction: 'front', enabled: true, length: 1.2, width: 1.9, intensity: 0.4, spread: 0.85 },
+  CS_Fog: { direction: 'rear', enabled: false, length: 0.7, width: 1.4, intensity: 0.45, spread: 0.7 },
   CS_Stop: { direction: 'rear', enabled: false, length: 0.7, width: 1.4, intensity: 0.45, spread: 0.7 },
   CS_Backup: { direction: 'rear', enabled: false, length: 1.0, width: 1.3, intensity: 0.5, spread: 0.6 },
 };
@@ -584,9 +584,9 @@ const REGION_HINTS = {
   CS_Trunk: { x: [0.72, 0.98], y: [0.45, 0.8], z: [0.1, 0.9] },
   CS_Lower: { x: [0, 0.12], y: [0.25, 0.5], z: [0, 1] },
   CS_High: { x: [0, 0.12], y: [0.35, 0.6], z: [0, 1] },
-  CS_Fog: { x: [0, 0.1], y: [0.12, 0.3], z: [0, 1] },
+  CS_Fog: { x: [0.88, 1], y: [0.2, 0.45], z: [0, 1] },
   CS_Daytime: { x: [0, 0.1], y: [0.3, 0.5], z: [0, 1] },
-  CS_Clearance: { x: [0, 0.1], y: [0.25, 0.45], z: [0, 1] },
+  CS_Clearance: { x: [0.88, 1], y: [0.3, 0.6], z: [0, 1] },
   CS_Stop: { x: [0.88, 1], y: [0.3, 0.6], z: [0, 1] },
   CS_Backup: { x: [0.9, 1], y: [0.2, 0.42], z: [0, 1] },
   CS_LDirection: { x: [0, 0.15], y: [0.25, 0.5], z: [0.55, 1] },

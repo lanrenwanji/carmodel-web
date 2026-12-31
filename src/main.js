@@ -3806,7 +3806,7 @@ const BEAM_LABELS = {
   spacing: (beam, car) => `${beam.lobeSpacing.toFixed(2)} 倍车宽 ≈ ${(beam.lobeSpacing * car.width).toFixed(2)} m`,
 };
 
-/** 灯光质感：叠加层发光参数 + （近光/远光/雾灯/刹车/倒车）路面光束参数 */
+/** 灯光质感：叠加层发光参数 + （近光/远光/后雾灯/刹车/倒车）路面光束参数 */
 function lampEditorHtml(slot, binding) {
   const glow = normalizeLampGlow(binding.glow);
   const beam = normalizeLampBeam(slot, binding.beam);
