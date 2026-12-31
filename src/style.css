@@ -321,6 +321,10 @@ a.icon-btn { text-decoration: none; }
 .part-tools { display: flex; gap: 6px; }
 .part-tools input { flex: 1; min-width: 0; }
 .part-tree { max-height: 290px; margin-top: 8px; overflow: auto; border: 1px solid var(--line); border-radius: 5px; background: #11161a; }
+.part-group-view { max-height: 220px; }
+.part-group-view .pt-row { cursor: default; }
+.part-group-view .pt-group > .pt-row .pt-name { font-weight: 600; }
+.pt-leaf-dot { width: 5px; height: 5px; flex: none; margin-left: 3px; border-radius: 50%; background: var(--ink-3); }
 .pt-group + .pt-group { border-top: 1px solid var(--line); }
 .pt-row { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 8px; cursor: pointer; }
 .pt-row:hover, .pt-row.picked { background: rgba(35, 153, 173, .16); }

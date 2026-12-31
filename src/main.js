@@ -261,6 +261,11 @@ app.innerHTML = `
                 ${stat('纹理', 'stat-textures')}
               </div>
             </section>
+            <section class="tool-section" id="part-group-section" hidden>
+              <div class="section-title"><h3>部件分组</h3><span id="part-group-summary"></span></div>
+              <p class="hint">按模型层级显示部件分组；悬停可在 3D 视图中高亮对应部件。</p>
+              <div class="part-tree part-group-view" id="part-group-list"></div>
+            </section>
             <section class="tool-section">
               <div class="section-title"><h3>朝向与尺寸</h3><span id="orientation-mode-hint">蓝色箭头为车头</span></div>
               <div class="field-grid">
@@ -469,6 +474,7 @@ const ui = Object.fromEntries([
   'model-type-home', 'editor-shell', 'home-open-project', 'home-open-project-mobile', 'model-type-switch',
   'model-type-icon', 'model-type-label', 'editor-brand-title', 'empty-state-title', 'model-file', 'project-file', 'drop-zone', 'file-name', 'save-status', 'analysis-state', 'empty-state',
   'source-format-label',
+  'part-group-section', 'part-group-summary', 'part-group-list',
   'rotation-x', 'rotation-y', 'rotation-z', 'target-length', 'target-length-label', 'height-offset',
   'model-brightness', 'model-brightness-output', 'remove-shadow', 'orientation-mode-hint', 'status-list',
   'generate', 'mobile-generate', 'mobile-generate-shortcut', 'export-glb', 'mobile-export-glb', 'export-carlogo', 'mobile-export-carlogo', 'save-project', 'mobile-save-project',
@@ -795,6 +801,8 @@ function resetWorkspaceForTypeSelection() {
   submeshes = [];
   hiddenSubmeshes = new Set();
   renderSubmeshPanel();
+  partGroupCollapsed = new Set();
+  renderPartGroupPanel();
   vehicleColors = defaultVehicleColors();
   colorHueKeep = {};
   if (ui['color-section']) ui['color-section'].hidden = true;
@@ -1827,6 +1835,7 @@ const bindings = new Map();
 let bindableAnimations = [];
 let parts = [];
 let partGroups = [];
+let partGroupCollapsed = new Set();
 let openSlot = null;
 let regionMode = 'translate';
 let demoRun = null;
@@ -2021,6 +2030,66 @@ function refreshParts() {
       };
     })
     .filter(Boolean);
+  for (const key of [...partGroupCollapsed]) {
+    if (!partGroups.some((group) => group.key === key)) partGroupCollapsed.delete(key);
+  }
+  renderPartGroupPanel();
+}
+
+/** 模型面板的部件分组总览：按分组列出包含的部件，悬停时在 3D 视图中高亮 */
+function renderPartGroupPanel() {
+  const section = ui['part-group-section'];
+  if (!section) return;
+  const ready = Boolean(current) && partGroups.length > 0;
+  section.hidden = !ready;
+  if (!ready) {
+    ui['part-group-list'].innerHTML = '';
+    ui['part-group-summary'].textContent = '';
+    return;
+  }
+  const leafCount = partGroups.reduce((sum, group) => sum + group.leaves.length, 0);
+  ui['part-group-summary'].textContent = `${partGroups.length} 组 · ${leafCount} 块`;
+  ui['part-group-list'].innerHTML = partGroups.map((group) => {
+    const single = group.leaves.length === 1;
+    const collapsed = !single && partGroupCollapsed.has(group.key);
+    const groupIndices = group.leaves.map((leaf) => leaf.nodeIndex).join(',');
+    return `
+      <div class="pt-group">
+        <div class="pt-row" data-group-hover="${groupIndices}">
+          ${single ? '<span class="pt-toggle"></span>'
+            : `<button type="button" class="pt-toggle" data-part-group-toggle="${group.key}" aria-label="展开或收起 ${escapeHtml(group.name)}">${collapsed ? '▸' : '▾'}</button>`}
+          <span class="pt-name" title="${escapeHtml(group.name)}">${escapeHtml(group.name)}</span>
+          ${group.place ? `<span class="pt-tag">${group.place}</span>` : ''}
+          <span class="pt-meta">${single ? '' : `${group.leaves.length} 块 · `}${group.triangles.toLocaleString()} 面</span>
+        </div>
+        ${single || collapsed ? '' : `<div class="pt-leaves">${group.leaves.map((leaf) => `
+          <div class="pt-row leaf" data-part-hover="${leaf.nodeIndex}">
+            <span class="pt-leaf-dot"></span>
+            <span class="pt-name" title="${escapeHtml(leaf.name)}">${escapeHtml(leaf.name)}</span>
+            ${leaf.place ? `<span class="pt-tag">${leaf.place}</span>` : ''}
+            <span class="pt-meta">${leaf.triangles.toLocaleString()} 面</span>
+          </div>`).join('')}</div>`}
+      </div>`;
+  }).join('');
+  ui['part-group-list'].querySelectorAll('[data-part-group-toggle]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const key = button.dataset.partGroupToggle;
+      if (partGroupCollapsed.has(key)) partGroupCollapsed.delete(key);
+      else partGroupCollapsed.add(key);
+      renderPartGroupPanel();
+    });
+  });
+  ui['part-group-list'].querySelectorAll('[data-group-hover]').forEach((row) => {
+    row.addEventListener('mouseenter', () => {
+      preview.highlightPart(row.dataset.groupHover.split(',').map(Number));
+    });
+    row.addEventListener('mouseleave', () => preview.clearHighlight());
+  });
+  ui['part-group-list'].querySelectorAll('[data-part-hover]').forEach((row) => {
+    row.addEventListener('mouseenter', () => preview.highlightPart([Number(row.dataset.partHover)]));
+    row.addEventListener('mouseleave', () => preview.clearHighlight());
+  });
 }
 
 function mergeBounds(list) {
