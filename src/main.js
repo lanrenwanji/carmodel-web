@@ -29,6 +29,7 @@ import {
   defaultParams,
   eventVariantsOf,
   isLampSlot,
+  lampPartColor,
   isSustainedEvent,
   normalizeEventPriority,
   normalizeRerollCycles,
@@ -3218,6 +3219,7 @@ function lampParamsOf(source) {
   const params = {};
   if (source?.glow) params.glow = structuredClone(source.glow);
   if (source?.beam) params.beam = structuredClone(source.beam);
+  if (source?.partColors) params.partColors = structuredClone(source.partColors);
   return params;
 }
 
@@ -3806,6 +3808,43 @@ const BEAM_LABELS = {
   spacing: (beam, car) => `${beam.lobeSpacing.toFixed(2)} 倍车宽 ≈ ${(beam.lobeSpacing * car.width).toFixed(2)} m`,
 };
 
+/** 日行灯按绑定部件分别设置点亮颜色；框选区域不按节点拆分，仍使用统一颜色 */
+function lampPartColorEntries(binding) {
+  if (!binding) return [];
+  const nodeIndices = binding.selection
+    ? [...new Set((binding.selection.groups || []).map((group) => group.nodeIndex))]
+    : binding.region ? [] : (binding.nodeIndices || []);
+  return nodeIndices.map((nodeIndex) => ({
+    nodeIndex,
+    name: parts.find((part) => part.nodeIndex === nodeIndex)?.name || `部件 ${nodeIndex}`,
+  }));
+}
+
+function lampPartColorsHtml(slot, binding) {
+  if (slot.id !== 'CS_Daytime') return '';
+  const entries = lampPartColorEntries(binding);
+  if (entries.length === 0) return '';
+  const baseColor = String(binding.color || slot.color).toLowerCase();
+  const hasOverride = entries.some(({ nodeIndex }) => lampPartColor(binding, nodeIndex, baseColor) !== baseColor);
+  const rows = entries.map(({ nodeIndex, name }) => {
+    const color = lampPartColor(binding, nodeIndex, baseColor);
+    return `
+      <div class="field lamp-part-color-row">
+        <label for="lamp-part-color-${nodeIndex}" title="${escapeHtml(name)}">${escapeHtml(name)}</label>
+        <input id="lamp-part-color-${nodeIndex}" class="lamp-part-color" type="color" data-part-index="${nodeIndex}" data-override="${color !== baseColor}" value="${color}" />
+      </div>`;
+  }).join('');
+  return `
+    <div class="lamp-section">
+      <div class="tool-heading"><strong>部件颜色</strong><span>已绑定 ${entries.length} 个部件，可分别设置</span></div>
+      <div class="lamp-part-color-list">${rows}</div>
+      <div class="quick-row">
+        <button type="button" class="btn small" id="lamp-part-colors-reset"${hasOverride ? '' : ' disabled'}>全部跟随点亮颜色</button>
+      </div>
+      <p class="hint">每个部件可单独设置点亮颜色；没有单独设置的部件跟随上方“点亮颜色”。预览、导出的 GLB 与 .bydcar 点亮图集使用同一套颜色。</p>
+    </div>`;
+}
+
 /** 灯光质感：叠加层发光参数 + （近光/远光/后雾灯/刹车/倒车）路面光束参数 */
 function lampEditorHtml(slot, binding) {
   const glow = normalizeLampGlow(binding.glow);
@@ -3820,7 +3859,8 @@ function lampEditorHtml(slot, binding) {
         ${percentRange('lamp-glow-softness', '边缘柔化', glow.softness, LAMP_GLOW_LIMITS.softness)}
       </div>
       <p class="hint">灭灯时叠加层完全透明、车身保持原样；亮灯时按原灯罩贴图提亮染色，热白中心越高越像真实点亮的透镜。</p>
-    </div>`];
+    </div>`,
+  lampPartColorsHtml(slot, binding)];
   if (beam) {
     const car = currentCarSize();
     const L = LAMP_BEAM_LIMITS;
@@ -4080,10 +4120,25 @@ function wireBindingEditor() {
   for (const id of ['bind-pivot-x', 'bind-pivot-y', 'bind-pivot-z', 'bind-angle', 'bind-axis', 'bind-color', 'bind-duration', 'bind-reverse', 'bind-scale-amount', 'bind-scale-target', ...LAMP_INPUT_IDS]) {
     const input = document.getElementById(id);
     if (input) {
-      input.addEventListener('input', () => updateBindingFromInputs(slot));
+      input.addEventListener('input', (event) => updateBindingFromInputs(slot, event));
       wireContinuousHistory(input, { scope: 'binding-input', slotId: slot.id, field: id });
     }
   }
+  ui['binding-editor-host'].querySelectorAll('.lamp-part-color').forEach((input) => {
+    input.addEventListener('input', (event) => updateBindingFromInputs(slot, event));
+    wireContinuousHistory(input, { scope: 'binding-input', slotId: slot.id, field: input.id });
+    input.addEventListener('change', () => {
+      if (preview.deviceMode) refreshBindingPreviewAfterExportChange('on');
+    });
+  });
+  document.getElementById('lamp-part-colors-reset')?.addEventListener('click', () => {
+    const binding = bindings.get(slot.id);
+    if (!binding?.partColors) return;
+    snapshot();
+    delete binding.partColors;
+    renderBindings();
+    playCurrentBinding();
+  });
   if (isLampSlot(slot)) {
     // 点亮图集是导出管线烘出来的：车机质感下拖完滑杆再重烘一次，网页质感则即时重画
     for (const id of ['bind-color', ...LAMP_INPUT_IDS]) {
@@ -4555,7 +4610,7 @@ function stopPicking() {
   preview.setPickMode(false, null);
 }
 
-function updateBindingFromInputs(slot) {
+function updateBindingFromInputs(slot, event = null) {
   const binding = bindings.get(slot.id);
   if (!binding) return;
   const pivotX = document.getElementById('bind-pivot-x');
@@ -4579,6 +4634,22 @@ function updateBindingFromInputs(slot) {
   const scaleTarget = document.getElementById('bind-scale-target');
   if (scaleTarget) binding.scaleTarget = Math.min(3, Math.max(0.01, Number(scaleTarget.value) || 0.01));
   if (isLampSlot(slot)) {
+    const partColorInputs = [...ui['binding-editor-host'].querySelectorAll('input.lamp-part-color')];
+    if (partColorInputs.length) {
+      const baseColor = String(color?.value || slot.color).toLowerCase();
+      const baseChanged = event?.target?.id === 'bind-color';
+      const partColors = {};
+      for (const input of partColorInputs) {
+        if (baseChanged && input.dataset.override !== 'true') input.value = baseColor;
+        const isOverride = String(input.value).toLowerCase() !== baseColor;
+        input.dataset.override = isOverride ? 'true' : 'false';
+        if (isOverride) partColors[Number(input.dataset.partIndex)] = input.value.toLowerCase();
+      }
+      if (Object.keys(partColors).length > 0) binding.partColors = partColors;
+      else delete binding.partColors;
+      const reset = document.getElementById('lamp-part-colors-reset');
+      if (reset) reset.disabled = Object.keys(partColors).length === 0;
+    }
     const valueOf = (id) => document.getElementById(id)?.value;
     if (document.getElementById('lamp-glow-intensity')) {
       binding.glow = normalizeLampGlow({

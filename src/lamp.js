@@ -442,9 +442,10 @@ function paintBeamCell(atlas, cell, beam, tint) {
 
 /**
  * 生成一个灯位的点亮图集。
- * pieces: [{ uv: Float32Array, indices: ArrayLike<number>, vertexCount, image: ImageData|null, baseColor: [r,g,b] 0~1 }]
+ * pieces: [{ uv: Float32Array, indices: ArrayLike<number>, vertexCount, image: ImageData|null, baseColor: [r,g,b] 0~1, color?: '#rrggbb' }]
  *   每个 piece 是叠加层里来自同一源 primitive 的一组三角形；原 UV 区域会被裁剪进图集的独立格子，
  *   因此多张源贴图、任意 UV 布局都能共用一张点亮贴图（车机每个灯位只认一张 CS_XXX.png）。
+ *   piece.color 可选：按来源部件覆盖染色，缺省时使用整体 color。
  * beam: null | { lobes: number[], intensity, spread }
  * 返回 { canvas, width, height, pieceUvs: Float32Array[]（已重映射到图集）, beamUv: {u0,v0,u1,v1}|null }
  */
@@ -473,7 +474,13 @@ export function buildLampArtwork({ pieces = [], beam = null, color = '#ffffff', 
   if (beam) sizes.push({ w: LAMP_BEAM_CELL, h: LAMP_BEAM_CELL });
   const layout = packCells(sizes, LAMP_ATLAS_MAX);
   const atlas = new ImageData(layout.width, layout.height);
-  prepared.forEach((piece, index) => paintLampCell(atlas, layout.cells[index], piece, tint, glowParams));
+  prepared.forEach((piece, index) => {
+    // 每个部件可以单独指定颜色，未指定时跟随整体点亮颜色
+    const pieceTint = typeof piece.color === 'string' && /^#[0-9a-f]{6}$/i.test(piece.color)
+      ? hexToRgb(piece.color)
+      : tint;
+    paintLampCell(atlas, layout.cells[index], piece, pieceTint, glowParams);
+  });
   let beamUv = null;
   if (beam) {
     const cell = layout.cells[prepared.length];

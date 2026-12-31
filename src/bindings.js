@@ -555,6 +555,27 @@ export function normalizeLampBeam(slotOrId, value) {
   };
 }
 
+/**
+ * 灯光分部件颜色：按源节点下标保存覆盖色（#rrggbb）。
+ * 没有单独设置的部件继续跟随绑定的点亮颜色。
+ */
+export function normalizeLampPartColors(value) {
+  const out = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [key, raw] of Object.entries(value)) {
+    const nodeIndex = Number(key);
+    const color = normalizeHexColor(raw);
+    if (Number.isInteger(nodeIndex) && nodeIndex >= 0 && color) out[nodeIndex] = color;
+  }
+  return out;
+}
+
+/** 取某个源节点的自定义点亮颜色；未设置或无效时回退到默认颜色 */
+export function lampPartColor(binding, nodeIndex, fallback) {
+  const color = normalizeHexColor(binding?.partColors?.[nodeIndex]);
+  return color || normalizeHexColor(fallback) || '#ffffff';
+}
+
 /** #rrggbb → [r, g, b] 0~255 */
 export function parseColor(hex) {
   const value = String(hex || '#ffffff').replace('#', '');

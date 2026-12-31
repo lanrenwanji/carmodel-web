@@ -13,6 +13,7 @@ import {
   animationNamesOf,
   buildKeyframes,
   isLampSlot,
+  lampPartColor,
   normalizeLampBeam,
   normalizeLampGlow,
   normalizeOtherPlayback,
@@ -2535,12 +2536,14 @@ export class ModelPreview {
       const material = Array.isArray(object.material) ? object.material[0] : object.material;
       const position = geometry.attributes.position;
       const uvAttribute = geometry.attributes.uv;
+      const nodeIndex = this.selectionMeshes.get(object)?.nodeIndex;
       pieces.push({
         uv: uvAttribute ? Float32Array.from(uvAttribute.array) : synthesizePlanarUv(position.array, position.count),
         indices: geometry.index.array,
         vertexCount: position.count,
         image: uvAttribute ? this.lampSourceImageOf(material) : null,
         baseColor: material?.color ? material.color.toArray() : [1, 1, 1],
+        color: lampPartColor(params, nodeIndex, params.color || slot.color),
       });
       for (let i = 0; i < position.count; i++) zValues.push(position.getZ(i));
       geometries.push(geometry);

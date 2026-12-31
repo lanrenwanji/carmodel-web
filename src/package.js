@@ -9,6 +9,7 @@ import {
   buildKeyframes,
   eventVariantsOf,
   isLampSlot,
+  lampPartColor,
   normalizeEventPriority,
   normalizeRerollCycles,
   normalizeYawDegrees,
@@ -1835,6 +1836,7 @@ function extractPart(state, { nodeIndices, region, selection, pivot, name, label
   const origin = (pivot || [0, 0, 0]).slice();
   const parents = parentMapOf(json);
   const primitives = [];
+  const primitiveSources = [];
   let taken = 0;
 
   for (const nodeIndex of nodeIndices) {
@@ -1843,16 +1845,16 @@ function extractPart(state, { nodeIndices, region, selection, pivot, name, label
     if (!mesh) continue;
     let world = worldMatrixOf(json, nodeIndex, parents);
     if (bake) world = mat4Multiply(bake, world);
-    taken += collectPrimitives(state, mesh, world, nodeIndex, region, selection, origin, primitives);
+    taken += collectPrimitives(state, mesh, world, nodeIndex, region, selection, origin, primitives, primitiveSources);
   }
 
   if (primitives.length === 0) throw new Error(`${label || name}：所选范围内没有面片`);
   json.meshes.push({ name, primitives });
   json.nodes.push({ name, mesh: json.meshes.length - 1, translation: [origin[0], origin[1], origin[2]] });
-  return { nodeIndex: json.nodes.length - 1, triangles: taken };
+  return { nodeIndex: json.nodes.length - 1, triangles: taken, primitiveSources };
 }
 
-function collectPrimitives(state, mesh, world, nodeIndex, region, selection, origin, primitives) {
+function collectPrimitives(state, mesh, world, nodeIndex, region, selection, origin, primitives, primitiveSources) {
   const { json } = state;
   let taken = 0;
   for (let primitiveIndex = 0; primitiveIndex < (mesh.primitives || []).length; primitiveIndex++) {
@@ -1952,7 +1954,8 @@ function collectPrimitives(state, mesh, world, nodeIndex, region, selection, ori
       indices: writeAccessor(state, partIndices, 5125, 'SCALAR'),
       ...(Number.isInteger(primitive.material) ? { material: primitive.material } : {}),
     });
-
+    // 记录该 primitive 来自哪个源节点，供灯光按部件分别染色时定位
+    if (Array.isArray(primitiveSources)) primitiveSources.push(nodeIndex);
   }
   return taken;
 }
@@ -4074,7 +4077,15 @@ async function buildLampOverlay(state, part, slot, binding, context) {
     const hasUv = Boolean(uvAttribute && uvAttribute.comps === 2 && uvAttribute.data.length === vertexCount * 2);
     const uv = hasUv ? uvAttribute.data : synthesizePlanarUv(positions, vertexCount);
     const image = hasUv ? await lampSourceImage(state, primitive.material, context) : null;
-    pieces.push({ uv, indices, vertexCount, image, baseColor: lampBaseColor(json, primitive.material) });
+    const sourceNodeIndex = part.primitiveSources?.[pieces.length];
+    pieces.push({
+      uv,
+      indices,
+      vertexCount,
+      image,
+      baseColor: lampBaseColor(json, primitive.material),
+      color: lampPartColor(binding, sourceNodeIndex, binding.color || slot.color),
+    });
     entries.push({ primitive, positions });
     for (let i = 0; i < vertexCount; i++) zValues.push(positions[i * 3 + 2] + origin[2]);
   }
