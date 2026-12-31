@@ -2978,12 +2978,11 @@ function mirrorBindingInto(slot) {
 
 /**
  * 选部件绑定的镜像：把对侧每块部件的包围盒沿 z=0 翻过来，
- * 在未占用的部件里找中心最近、尺寸相当的那块（Door_FL ↔ Door_FR 这类对称结构一找一个准）。
+ * 在其余部件里找中心最近、尺寸相当的那块（Door_FL ↔ Door_FR 这类对称结构一找一个准）。
  */
 function mirrorNodeBindingInto(slot, source) {
-  const claimed = claimedByOthers(slot);
   const sourceSet = new Set(source.nodeIndices || []);
-  const candidates = parts.filter((part) => !claimed.has(part.nodeIndex) && !sourceSet.has(part.nodeIndex));
+  const candidates = parts.filter((part) => !sourceSet.has(part.nodeIndex));
   const matched = new Set();
   for (const index of source.nodeIndices || []) {
     const part = parts.find((item) => item.nodeIndex === index);
@@ -3081,7 +3080,7 @@ function stopDemo() {
   ui['binding-summary'].textContent = count ? `已配置 ${count} 项` : '未配置';
 }
 
-/** 被其他槽位（非框选）占用的叶子 → 槽位名，占用的部位不能重复绑定 */
+/** 被其他槽位（非框选）使用的叶子 → 槽位名，仅用于提示，部件允许重复绑定到多个联动 */
 function claimedByOthers(slot) {
   const claimed = new Map();
   for (const [id, other] of bindings) {
@@ -3155,7 +3154,7 @@ function lampParamsOf(source) {
 
 function partTreeHtml(slot, binding) {
   const selected = new Set(binding && !binding.region ? binding.nodeIndices : []);
-  const claimed = claimedByOthers(slot);
+  const usedByOthers = claimedByOthers(slot);
   const query = treeQuery.trim().toLowerCase();
   const rows = [];
   for (const group of partGroups) {
@@ -3164,30 +3163,30 @@ function partTreeHtml(slot, binding) {
       ? group.leaves
       : group.leaves.filter((leaf) => leaf.name.toLowerCase().includes(query));
     if (leaves.length === 0) continue;
-    const free = group.leaves.filter((leaf) => !claimed.has(leaf.nodeIndex));
-    const pickedCount = free.filter((leaf) => selected.has(leaf.nodeIndex)).length;
-    const allPicked = free.length > 0 && pickedCount === free.length;
+    const pickedCount = leaves.filter((leaf) => selected.has(leaf.nodeIndex)).length;
+    const allPicked = leaves.length > 0 && pickedCount === leaves.length;
     const somePicked = pickedCount > 0 && !allPicked;
     const expanded = expandedGroups.has(group.key) || (query && !groupHit);
     const single = group.leaves.length === 1;
+    const singleUsedBy = single ? usedByOthers.get(group.leaves[0].nodeIndex) : null;
     rows.push(`
       <div class="pt-group">
         <div class="pt-row${allPicked || (single && pickedCount) ? ' picked' : ''}" data-group-row="${group.key}"${single ? ` data-node-index="${group.leaves[0].nodeIndex}"` : ''} data-hover="${group.leaves.map((l) => l.nodeIndex).join(',')}">
-          <input type="checkbox" data-group="${group.key}"${allPicked ? ' checked' : ''}${somePicked ? ' data-mixed="1"' : ''}${free.length === 0 ? ' disabled' : ''} aria-label="选择 ${escapeHtml(group.name)}" />
+          <input type="checkbox" data-group="${group.key}"${allPicked ? ' checked' : ''}${somePicked ? ' data-mixed="1"' : ''} aria-label="选择 ${escapeHtml(group.name)}" />
           ${single ? '<span class="pt-toggle"></span>'
             : `<button type="button" class="pt-toggle" data-toggle="${group.key}" aria-label="展开">${expanded ? '▾' : '▸'}</button>`}
           <span class="pt-name">${escapeHtml(group.name)}</span>
           ${group.place ? `<span class="pt-tag">${group.place}</span>` : ''}
-          <span class="pt-meta">${single ? '' : `${group.leaves.length} 块 · `}${group.triangles.toLocaleString()} 面</span>
+          <span class="pt-meta">${singleUsedBy ? `已用于${singleUsedBy} · 可复用` : `${single ? '' : `${group.leaves.length} 块 · `}${group.triangles.toLocaleString()} 面`}</span>
         </div>
         ${expanded && !single ? `<div class="pt-leaves">${leaves.map((leaf) => {
-          const usedBy = claimed.get(leaf.nodeIndex);
+          const usedBy = usedByOthers.get(leaf.nodeIndex);
           return `
           <div class="pt-row leaf${selected.has(leaf.nodeIndex) ? ' picked' : ''}" data-node-index="${leaf.nodeIndex}" data-hover="${leaf.nodeIndex}">
-            <input type="checkbox" data-leaf="${leaf.nodeIndex}"${selected.has(leaf.nodeIndex) ? ' checked' : ''}${usedBy ? ' disabled' : ''} aria-label="选择 ${escapeHtml(leaf.name)}" />
+            <input type="checkbox" data-leaf="${leaf.nodeIndex}"${selected.has(leaf.nodeIndex) ? ' checked' : ''} aria-label="选择 ${escapeHtml(leaf.name)}" />
             <span class="pt-name">${escapeHtml(leaf.name)}</span>
             ${leaf.place ? `<span class="pt-tag">${leaf.place}</span>` : ''}
-            <span class="pt-meta">${usedBy ? `已用于${usedBy}` : `${leaf.triangles.toLocaleString()} 面`}</span>
+            <span class="pt-meta">${usedBy ? `已用于${usedBy} · 可复用` : `${leaf.triangles.toLocaleString()} 面`}</span>
           </div>`;
         }).join('')}</div>` : ''}
       </div>`);
@@ -3255,10 +3254,8 @@ function wirePartTree(slot) {
     input.addEventListener('change', () => {
       const group = partGroups.find((item) => item.key === input.dataset.group);
       if (!group) return;
-      const claimed = claimedByOthers(slot);
-      const free = group.leaves.filter((leaf) => !claimed.has(leaf.nodeIndex));
       const next = new Set(selected);
-      for (const leaf of free) {
+      for (const leaf of group.leaves) {
         if (input.checked) next.add(leaf.nodeIndex);
         else next.delete(leaf.nodeIndex);
       }
@@ -3302,23 +3299,9 @@ function togglePickMode(slot) {
 function onPickNode(slot, nodeIndex) {
   const binding = bindings.get(slot.id);
   if (binding?.region) return;
-  const claimed = claimedByOthers(slot);
   const group = partGroups.find((item) => item.leaves.some((leaf) => leaf.nodeIndex === nodeIndex));
-  const all = group ? group.leaves : parts.filter((part) => part.nodeIndex === nodeIndex);
-  const leaves = all.filter((leaf) => !claimed.has(leaf.nodeIndex));
-  if (leaves.length === 0) {
-    // 整组都被别的槽位占走（比如整盏灯已绑刹车）：自动转框选，从对方几何上切一块出来
-    if (all.length === 0) return;
-    const owner = claimed.get(nodeIndex) || claimed.get(all[0].nodeIndex) || '其他联动';
-    const region = constrainRegionToSlotSide(slot, padBounds(mergeBounds(all.map((leaf) => leaf.bounds))));
-    if (!region) return;
-    createRegionBinding(slot, region);
-    const sideText = modelType === 'vehicle' && LATERAL_SLOT_SIDE[slot.id]
-      ? `并限制在车身${LATERAL_SLOT_SIDE[slot.id] === 'left' ? '左' : '右'}半边`
-      : '';
-    showMessage(`「${group?.name || all[0].name}」已整体绑给「${owner}」。已自动切换为框选${sideText}，请确认蓝框只套住本槽位区域。`, 'warning');
-    return;
-  }
+  const leaves = group ? group.leaves : parts.filter((part) => part.nodeIndex === nodeIndex);
+  if (leaves.length === 0) return;
   const selected = new Set(binding && !binding.region ? binding.nodeIndices : []);
   const allIn = leaves.every((leaf) => selected.has(leaf.nodeIndex));
   for (const leaf of leaves) {
@@ -3579,8 +3562,8 @@ function bindingEditor(slot) {
       <div id="part-tree-wrap">${partTreeHtml(slot, binding)}</div>`);
     if (!binding) {
       rows.push(`<p class="hint" style="margin:8px 0 0">${modelType === 'other'
-        ? '可以勾选任意数量的模型部件，也可以点“在模型上点选”后直接点击 3D 模型。一个事件可以同时驱动多个部位。'
-        : '车门这类多块的部件直接勾整组（内饰会跟着动）；也可以点“在模型上点选”后直接点击 3D 模型。点到已被其他联动占用的部件（比如同一盏灯）会自动转为框选，从它上面切一块出来。'}</p>`);
+        ? '可以勾选任意数量的模型部件，也可以点“在模型上点选”后直接点击 3D 模型。一个事件可以同时驱动多个部位，同一个部位也可以重复绑给多个事件。'
+        : '车门这类多块的部件直接勾整组（内饰会跟着动）；也可以点“在模型上点选”后直接点击 3D 模型。同一个部件可以重复绑给多个联动（例如同一盏灯同时做日行灯和双闪）。'}</p>`);
       return `<div class="binding-editor">${rows.join('')}</div>`;
     }
   }
